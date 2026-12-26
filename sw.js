@@ -1,4 +1,4 @@
-const CACHE = "livres-pretes-v2";
+const CACHE = "livres-pretes-v3";
 const ASSETS = ["./", "./index.html", "./sw.js",
   "https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"];
 self.addEventListener("install", (e) => {
