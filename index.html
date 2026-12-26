@@ -223,10 +223,28 @@ $("contactBtn").onclick = () => {
   }
 };
 
-/* ---------- ISBN / OpenLibrary ---------- */
+/* ---------- ISBN : Google Books puis OpenLibrary ---------- */
 async function lookupIsbn(isbn) {
   const clean = isbn.replace(/[^0-9Xx]/g, "");
   if (!clean) return null;
+
+  // 1) Google Books : meilleure couverture des éditions françaises
+  try {
+    const res = await fetch("https://www.googleapis.com/books/v1/volumes?q=isbn:" + clean);
+    const data = await res.json();
+    const item = data.items && data.items[0];
+    if (item && item.volumeInfo) {
+      const v = item.volumeInfo;
+      const img = v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail);
+      return {
+        title: v.title + (v.subtitle ? " - " + v.subtitle : ""),
+        author: (v.authors || []).join(", "),
+        cover: img ? img.replace(/^http:/, "https:").replace("&edge=curl", "") : undefined,
+      };
+    }
+  } catch (e) {}
+
+  // 2) Repli : OpenLibrary
   try {
     const res = await fetch("https://openlibrary.org/api/books?bibkeys=ISBN:" + clean + "&format=json&jscmd=data");
     const data = await res.json();
