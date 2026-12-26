@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="theme-color" content="#4f46e5" />
 <title>Mes Livres Prêtés</title>
+<!-- ZXing : détection de codes-barres compatible Safari iOS, Chrome Android et ordinateur.
+     Hébergé sur CDN ; nécessite une connexion au premier chargement. -->
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
 <style>
   :root { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; }
   * { box-sizing: border-box; }
@@ -241,38 +244,48 @@ async function lookupIsbn(isbn) {
 
 /* ---------- Scan caméra ---------- */
 let stream = null;
-function stopCamera() { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } }
+let activeReader = null;
+function stopCamera() {
+  if (activeReader) { try { activeReader.reset(); } catch (e) {} activeReader = null; }
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  $("cameraBtn").style.display = "block";
+}
 $("scanBtn").onclick = () => { $("scanStatus").textContent = ""; $("fIsbn").value = ""; $("scanDialog").showModal(); };
 $("scanDialog").addEventListener("close", stopCamera);
 
 $("cameraBtn").onclick = async () => {
   $("scanStatus").textContent = "";
+  if (typeof window.ZXing === "undefined") {
+    $("scanStatus").textContent = "La bibliothèque de scan n'a pas pu être chargée (connexion ?). Saisissez l'ISBN à la main.";
+    return;
+  }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
     const video = $("scanVideo");
     video.srcObject = stream;
+    video.setAttribute("playsinline", "true");
     await video.play();
-    if (!window.BarcodeDetector) {
-      $("scanStatus").textContent = "La détection automatique n'est pas disponible sur ce navigateur. Saisissez l'ISBN à la main.";
+    $("cameraBtn").style.display = "none";
+    $("scanStatus").textContent = "Visez le code-barres au dos du livre…";
+    const hint = window.ZXing.BarcodeFormat && window.ZXing.BarcodeFormat.EAN_13;
+    const reader = window.ZXing.BrowserMultiFormatReader
+      ? new window.ZXing.BrowserMultiFormatReader(hint != null ? [hint, window.ZXing.BarcodeFormat.EAN_8, window.ZXing.BarcodeFormat.UPC_A] : undefined, { delayBetweenScanAttempts: 300 })
+      : null;
+    if (!reader) {
+      $("scanStatus").textContent = "Détection indisponible sur ce navigateur. Saisissez l'ISBN à la main.";
+      stopCamera();
       return;
     }
-    const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a"] });
-    const tick = async () => {
-      if (!stream || !$("scanDialog").open) return;
-      try {
-        const codes = await detector.detect(video);
-        if (codes.length > 0) {
-          $("scanStatus").textContent = "Code-barres détecté, recherche du livre…";
-          stopCamera();
-          await searchIsbn(codes[0].rawValue);
-          return;
-        }
-      } catch (e) {}
-      setTimeout(tick, 300);
-    };
-    tick();
+    reader.decodeFromStream(stream, video, (result) => {
+      if (!result) return;
+      stopCamera();
+      $("scanStatus").textContent = "Code-barres détecté, recherche du livre…";
+      searchIsbn(result.getText());
+    });
+    // mémorise le reader pour l'arrêt propre à la fermeture
+    activeReader = reader;
   } catch (e) {
-    $("scanStatus").textContent = "Impossible d'accéder à la caméra. Saisissez l'ISBN à la main.";
+    $("scanStatus").textContent = "Impossible d'accéder à la caméra (" + (e && e.name ? e.name : "erreur") + "). Saisissez l'ISBN à la main.";
   }
 };
 
