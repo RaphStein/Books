@@ -259,33 +259,33 @@ $("cameraBtn").onclick = async () => {
     $("scanStatus").textContent = "La bibliothèque de scan n'a pas pu être chargée (connexion ?). Saisissez l'ISBN à la main.";
     return;
   }
+  const video = $("scanVideo");
+  video.setAttribute("playsinline", "true");
+  video.muted = true;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-    const video = $("scanVideo");
-    video.srcObject = stream;
-    video.setAttribute("playsinline", "true");
-    await video.play();
-    $("cameraBtn").style.display = "none";
-    $("scanStatus").textContent = "Visez le code-barres au dos du livre…";
-    const hint = window.ZXing.BarcodeFormat && window.ZXing.BarcodeFormat.EAN_13;
-    const reader = window.ZXing.BrowserMultiFormatReader
-      ? new window.ZXing.BrowserMultiFormatReader(hint != null ? [hint, window.ZXing.BarcodeFormat.EAN_8, window.ZXing.BarcodeFormat.UPC_A] : undefined, { delayBetweenScanAttempts: 300 })
-      : null;
-    if (!reader) {
-      $("scanStatus").textContent = "Détection indisponible sur ce navigateur. Saisissez l'ISBN à la main.";
-      stopCamera();
-      return;
-    }
-    reader.decodeFromStream(stream, video, (result) => {
+    // ZXing ouvre lui-même la caméra ; on ne la réclame pas séparément.
+    activeReader = new window.ZXing.BrowserMultiFormatReader();
+    const onResult = (result) => {
       if (!result) return;
       stopCamera();
       $("scanStatus").textContent = "Code-barres détecté, recherche du livre…";
       searchIsbn(result.getText());
-    });
-    // mémorise le reader pour l'arrêt propre à la fermeture
-    activeReader = reader;
+    };
+    if (typeof activeReader.decodeFromConstraints === "function") {
+      await activeReader.decodeFromConstraints(
+        { video: { facingMode: "environment" } },
+        video,
+        onResult
+      );
+    } else {
+      await activeReader.decodeFromVideoDevice(null, video, onResult);
+    }
+    $("cameraBtn").style.display = "none";
+    $("scanStatus").textContent = "Visez le code-barres au dos du livre…";
   } catch (e) {
-    $("scanStatus").textContent = "Impossible d'accéder à la caméra (" + (e && e.name ? e.name : "erreur") + "). Saisissez l'ISBN à la main.";
+    stopCamera();
+    const detail = e && (e.message || e.name) ? (e.message || e.name) : "erreur";
+    $("scanStatus").textContent = "Impossible d'accéder à la caméra (" + detail + "). Saisissez l'ISBN à la main.";
   }
 };
 
