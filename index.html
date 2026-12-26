@@ -91,12 +91,9 @@
   <div class="field"><label>Titre du livre *</label><input id="fTitle" type="text" placeholder="Ex. L'Étranger" /></div>
   <div class="field"><label>Auteur</label><input id="fAuthor" type="text" placeholder="Ex. Albert Camus" /></div>
   <div class="field">
-    <label>Prêté à *</label>
-    <div class="row">
-      <input id="fBorrower" type="text" placeholder="Nom de la personne" />
-      <button id="contactBtn" class="btn secondary" style="white-space:nowrap">👤 Contacts</button>
-    </div>
-    <p id="contactHint" class="hint" style="display:none"></p>
+    <label>Prêté à * (l'app propose les personnes déjà connues)</label>
+    <input id="fBorrower" type="text" list="borrowerList" placeholder="Nom de la personne" autocomplete="off" />
+    <datalist id="borrowerList"></datalist>
   </div>
   <div class="field"><label>Date du prêt</label><input id="fDate" type="date" /></div>
   <div class="field"><label>Notes (facultatif)</label><textarea id="fNotes" rows="2" placeholder="Rappel, conditions…"></textarea></div>
@@ -197,7 +194,6 @@ function openForm(prefill) {
   }
   $("fBorrower").value = ""; $("fNotes").value = "";
   $("fDate").value = new Date().toISOString().slice(0, 10);
-  $("contactHint").style.display = "none";
   const img = $("coverPreview");
   if (coverUrl) { img.src = coverUrl; img.style.display = "block"; } else { img.style.display = "none"; }
   $("formDialog").showModal();
@@ -207,21 +203,25 @@ $("saveBtn").onclick = () => {
   const title = $("fTitle").value.trim(), borrower = $("fBorrower").value.trim();
   if (!title || !borrower) return;
   loans.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), title, author: $("fAuthor").value.trim() || undefined, borrower, date: $("fDate").value, notes: $("fNotes").value.trim() || undefined, cover: coverUrl || undefined, returned: false });
-  saveLoans(); render(); $("formDialog").close();
+  saveLoans(); render(); refreshBorrowerSuggestions(); $("formDialog").close();
 };
 
-/* ---------- Contacts ---------- */
-$("contactBtn").onclick = () => {
-  if (navigator.contacts && typeof navigator.contacts.select === "function") {
-    navigator.contacts.select(["name"], { multiple: false }).then((contacts) => {
-      const name = contacts && contacts[0] && contacts[0].name && contacts[0].name[0];
-      if (name) { $("fBorrower").value = name; $("contactHint").style.display = "none"; }
-    }).catch(() => {});
-  } else {
-    $("contactHint").textContent = "Sélecteur de contacts indisponible sur ce navigateur. Saisissez le nom à la main.";
-    $("contactHint").style.display = "block";
-  }
-};
+/* ---------- Base locale de personnes ---------- */
+// Les personnes connues sont dérivées de l'historique des prêts.
+function knownPeople() {
+  const counts = new Map();
+  loans.forEach((l) => {
+    const n = (l.borrower || "").trim();
+    if (n) counts.set(n, (counts.get(n) || 0) + 1);
+  });
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr"));
+}
+function refreshBorrowerSuggestions() {
+  $("borrowerList").innerHTML = knownPeople()
+    .map(([n, c]) => '<option value="' + esc(n) + '">' + c + (c > 1 ? " prêts" : " prêt") + "</option>")
+    .join("");
+}
+refreshBorrowerSuggestions();
 
 /* ---------- ISBN : Google Books puis OpenLibrary ---------- */
 async function lookupIsbn(isbn) {
