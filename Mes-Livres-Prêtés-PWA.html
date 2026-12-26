@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#4f46e5" />
+<title>Mes Livres Prêtés</title>
+<style>
+  :root { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f1f5f9; }
+  .phone { max-width: 480px; margin: 0 auto; min-height: 100vh; background: #fff; display: flex; flex-direction: column; }
+  header { background: linear-gradient(to right, #4f46e5, #7c3aed); color: #fff; padding: 24px 16px 16px; position: sticky; top: 0; z-index: 10; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; font-size: 13px; color: #e0e7ff; }
+  #installBtn { display: none; margin-top: 10px; width: 100%; }
+  .toolbar { padding: 12px 16px; border-bottom: 1px solid #e2e8f0; background:#fff; position: sticky; top: 0; z-index: 9; }
+  input[type=text], input[type=date], textarea, .isbn-input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 15px; }
+  textarea { resize: vertical; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #f1f5f9; border-radius: 999px; padding: 4px; margin-top: 10px; }
+  .tabs button { border: 0; background: transparent; padding: 8px; border-radius: 999px; font-size: 14px; color: #64748b; cursor: pointer; }
+  .tabs button.active { background: #fff; color: #0f172a; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .card { border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px; background: #fff; }
+  .card.late { border-color: #fbbf24; background: #fffbeb; }
+  .card-top { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+  .card h3 { margin: 0; font-size: 16px; }
+  .card .author { color: #64748b; font-size: 13px; margin: 2px 0 0; }
+  .card .meta { color: #334155; font-size: 14px; margin: 8px 0 0; }
+  .card .notes { color: #64748b; font-style: italic; font-size: 13px; margin: 4px 0 0; }
+  .cover { width: 48px; height: 66px; object-fit: cover; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+  .badge { font-size: 12px; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+  .badge.ok { background: #d1fae5; color: #047857; }
+  .badge.late { background: #fde68a; color: #92400e; }
+  .badge.plain { background: transparent; border: 1px solid #cbd5e1; color: #475569; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; }
+  button { font-family: inherit; cursor: pointer; }
+  .btn { border: 0; border-radius: 10px; padding: 10px 14px; font-size: 14px; font-weight: 600; }
+  .btn.primary { background: #4f46e5; color: #fff; }
+  .btn.secondary { background: #eef2ff; color: #4338ca; }
+  .btn.outline { background: #fff; border: 1px solid #cbd5e1; color: #0f172a; }
+  .btn.ghost-danger { background: transparent; color: #ef4444; }
+  .btn.block { width: 100%; border-radius: 999px; font-size: 16px; padding: 12px; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  footer { border-top: 1px solid #e2e8f0; padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 8px; background: #fff; }
+  .empty { text-align: center; color: #94a3b8; font-size: 14px; padding: 40px 0; }
+  dialog { border: 0; border-radius: 16px; padding: 20px; max-width: 420px; width: calc(100% - 32px); }
+  dialog::backdrop { background: rgba(15,23,42,.5); }
+  dialog h2 { margin: 0 0 14px; font-size: 17px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #334155; }
+  .row { display: flex; gap: 8px; }
+  .row > input { flex: 1; }
+  .hint { font-size: 12px; color: #b45309; margin: 4px 0 0; }
+  .status { font-size: 13px; color: #475569; }
+  video { width: 100%; height: 190px; object-fit: cover; background: #000; border-radius: 12px; }
+  .img-preview { display: block; margin: 0 auto 12px; max-height: 110px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+</style>
+</head>
+<body>
+<div class="phone">
+  <header>
+    <h1>📚 Mes livres prêtés</h1>
+    <p id="subtitle"></p>
+    <button id="installBtn" class="btn block" style="background:#fff;color:#4338ca">⬇️ Installer sur mon téléphone</button>
+  </header>
+
+  <div class="toolbar">
+    <input type="text" id="search" placeholder="Rechercher un livre ou une personne…" />
+    <div class="tabs">
+      <button id="tab-actifs" class="active">Prêts en cours</button>
+      <button id="tab-historique">Historique</button>
+    </div>
+  </div>
+
+  <main id="list"></main>
+
+  <footer>
+    <button id="scanBtn" class="btn primary block">📷 Scanner un livre</button>
+    <button id="manualBtn" class="btn outline block">+ Prêter un livre (saisie manuelle)</button>
+  </footer>
+</div>
+
+<!-- Dialogue nouveau prêt -->
+<dialog id="formDialog">
+  <h2 id="formTitle">Nouveau prêt</h2>
+  <img id="coverPreview" class="img-preview" style="display:none" alt="" />
+  <div class="field"><label>Titre du livre *</label><input id="fTitle" type="text" placeholder="Ex. L'Étranger" /></div>
+  <div class="field"><label>Auteur</label><input id="fAuthor" type="text" placeholder="Ex. Albert Camus" /></div>
+  <div class="field">
+    <label>Prêté à *</label>
+    <div class="row">
+      <input id="fBorrower" type="text" placeholder="Nom de la personne" />
+      <button id="contactBtn" class="btn secondary" style="white-space:nowrap">👤 Contacts</button>
+    </div>
+    <p id="contactHint" class="hint" style="display:none"></p>
+  </div>
+  <div class="field"><label>Date du prêt</label><input id="fDate" type="date" /></div>
+  <div class="field"><label>Notes (facultatif)</label><textarea id="fNotes" rows="2" placeholder="Rappel, conditions…"></textarea></div>
+  <button id="saveBtn" class="btn primary block">Enregistrer le prêt</button>
+</dialog>
+
+<!-- Dialogue scan / ISBN -->
+<dialog id="scanDialog">
+  <h2>Scanner ou saisir un ISBN</h2>
+  <video id="scanVideo" playsinline muted></video>
+  <p id="scanStatus" class="status"></p>
+  <div class="field" style="margin-top:12px">
+    <div class="row">
+      <input id="fIsbn" class="isbn-input" type="text" inputmode="numeric" placeholder="ISBN, ex. 9782070413116" />
+      <button id="isbnSearchBtn" class="btn secondary">Chercher</button>
+    </div>
+  </div>
+  <button id="cameraBtn" class="btn primary block">📷 Activer la caméra</button>
+</dialog>
+
+<script>
+"use strict";
+
+/* ---------- État ---------- */
+const STORAGE_KEY = "livres-pretes-v1";
+const seed = [
+  { id: "s1", title: "Dune", author: "Frank Herbert", borrower: "Claire Martin", date: "2026-11-14", notes: "A promis de le rendre avant les vacances.", returned: false },
+  { id: "s2", title: "Le Petit Prince", author: "Antoine de Saint-Exupéry", borrower: "Thomas Dubois", date: "2026-10-02", returned: false },
+  { id: "s3", title: "Sapiens", author: "Yuval Noah Harari", borrower: "Léa Bernard", date: "2026-09-20", returned: true },
+];
+function loadLoans() {
+  try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+  return seed;
+}
+function saveLoans() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(loans)); } catch (e) {} }
+let loans = loadLoans();
+let tab = "actifs";
+let coverUrl = null;
+
+const $ = (id) => document.getElementById(id);
+
+/* ---------- Rendu ---------- */
+function formatDate(iso) {
+  try { return new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }); }
+  catch (e) { return iso; }
+}
+function daysOut(date) {
+  return Math.max(0, Math.floor((Date.now() - new Date(date + "T12:00:00").getTime()) / 86400000));
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function render() {
+  const active = loans.filter((l) => !l.returned).length;
+  $("subtitle").textContent = active === 0 ? "Aucun livre en circulation" : active === 1 ? "1 livre en circulation" : active + " livres en circulation";
+  const q = $("search").value.trim().toLowerCase();
+  const filtered = loans
+    .filter((l) => (tab === "actifs" ? !l.returned : true))
+    .filter((l) => !q || l.title.toLowerCase().includes(q) || l.borrower.toLowerCase().includes(q) || (l.author || "").toLowerCase().includes(q))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  $("list").innerHTML = filtered.length === 0
+    ? '<p class="empty">' + (tab === "actifs" && !q ? "Aucun prêt en cours. Ajoutez-en un avec le bouton ci-dessous !" : "Rien à afficher.") + "</p>"
+    : filtered.map((l) => {
+        const d = daysOut(l.date);
+        const late = !l.returned && d > 30;
+        const badge = l.returned
+          ? '<span class="badge ok">Rendu ✓</span>'
+          : late ? '<span class="badge late">' + d + " j</span>" : '<span class="badge plain">' + d + " j</span>";
+        return '<div class="card' + (late ? " late" : "") + '">' +
+          '<div class="card-top">' +
+            (l.cover ? '<img class="cover" src="' + esc(l.cover) + '" alt="" />' : "") +
+            "<div style=\"flex:1;min-width:0\"><h3>" + esc(l.title) + "</h3>" +
+            (l.author ? '<p class="author">' + esc(l.author) + "</p>" : "") + "</div>" + badge + "</div>" +
+          '<p class="meta">Prêté à <b>' + esc(l.borrower) + "</b> le " + formatDate(l.date) + "</p>" +
+          (l.notes ? '<p class="notes">« ' + esc(l.notes) + " »</p>" : "") +
+          '<div class="actions">' +
+          (!l.returned ? '<button class="btn secondary" onclick="markReturned(\'' + l.id + '\')">Marquer comme rendu</button>' : "") +
+          '<button class="btn ghost-danger" onclick="removeLoan(\'' + l.id + '\')">Supprimer</button>' +
+          "</div></div>";
+      }).join("");
+}
+window.markReturned = (id) => { loans = loans.map((l) => (l.id === id ? { ...l, returned: true } : l)); saveLoans(); render(); };
+window.removeLoan = (id) => { loans = loans.filter((l) => l.id !== id); saveLoans(); render(); };
+
+$("tab-actifs").onclick = () => { tab = "actifs"; $("tab-actifs").classList.add("active"); $("tab-historique").classList.remove("active"); render(); };
+$("tab-historique").onclick = () => { tab = "historique"; $("tab-historique").classList.add("active"); $("tab-actifs").classList.remove("active"); render(); };
+$("search").oninput = render;
+
+/* ---------- Formulaire ---------- */
+function openForm(prefill) {
+  $("formTitle").textContent = prefill ? "Nouveau prêt (livre scanné)" : "Nouveau prêt";
+  if (!prefill) {
+    $("fTitle").value = ""; $("fAuthor").value = ""; coverUrl = null;
+  } else {
+    if (prefill.title) $("fTitle").value = prefill.title;
+    if (prefill.author) $("fAuthor").value = prefill.author;
+    coverUrl = prefill.cover || null;
+  }
+  $("fBorrower").value = ""; $("fNotes").value = "";
+  $("fDate").value = new Date().toISOString().slice(0, 10);
+  $("contactHint").style.display = "none";
+  const img = $("coverPreview");
+  if (coverUrl) { img.src = coverUrl; img.style.display = "block"; } else { img.style.display = "none"; }
+  $("formDialog").showModal();
+}
+$("manualBtn").onclick = () => openForm(null);
+$("saveBtn").onclick = () => {
+  const title = $("fTitle").value.trim(), borrower = $("fBorrower").value.trim();
+  if (!title || !borrower) return;
+  loans.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), title, author: $("fAuthor").value.trim() || undefined, borrower, date: $("fDate").value, notes: $("fNotes").value.trim() || undefined, cover: coverUrl || undefined, returned: false });
+  saveLoans(); render(); $("formDialog").close();
+};
+
+/* ---------- Contacts ---------- */
+$("contactBtn").onclick = () => {
+  if (navigator.contacts && typeof navigator.contacts.select === "function") {
+    navigator.contacts.select(["name"], { multiple: false }).then((contacts) => {
+      const name = contacts && contacts[0] && contacts[0].name && contacts[0].name[0];
+      if (name) { $("fBorrower").value = name; $("contactHint").style.display = "none"; }
+    }).catch(() => {});
+  } else {
+    $("contactHint").textContent = "Sélecteur de contacts indisponible sur ce navigateur. Saisissez le nom à la main.";
+    $("contactHint").style.display = "block";
+  }
+};
+
+/* ---------- ISBN / OpenLibrary ---------- */
+async function lookupIsbn(isbn) {
+  const clean = isbn.replace(/[^0-9Xx]/g, "");
+  if (!clean) return null;
+  try {
+    const res = await fetch("https://openlibrary.org/api/books?bibkeys=ISBN:" + clean + "&format=json&jscmd=data");
+    const data = await res.json();
+    const book = data["ISBN:" + clean];
+    if (book) return { title: book.title, author: (book.authors || []).map((a) => a.name).join(", "), cover: book.cover && (book.cover.medium || book.cover.small) };
+  } catch (e) {}
+  try {
+    const res = await fetch("https://openlibrary.org/search.json?q=isbn:" + clean + "&limit=1");
+    const data = await res.json();
+    const doc = data.docs && data.docs[0];
+    if (doc) return { title: doc.title, author: (doc.author_name || []).join(", "), cover: doc.cover_i ? "https://covers.openlibrary.org/b/id/" + doc.cover_i + "-M.jpg" : undefined };
+  } catch (e) {}
+  return null;
+}
+
+/* ---------- Scan caméra ---------- */
+let stream = null;
+function stopCamera() { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } }
+$("scanBtn").onclick = () => { $("scanStatus").textContent = ""; $("fIsbn").value = ""; $("scanDialog").showModal(); };
+$("scanDialog").addEventListener("close", stopCamera);
+
+$("cameraBtn").onclick = async () => {
+  $("scanStatus").textContent = "";
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    const video = $("scanVideo");
+    video.srcObject = stream;
+    await video.play();
+    if (!window.BarcodeDetector) {
+      $("scanStatus").textContent = "La détection automatique n'est pas disponible sur ce navigateur. Saisissez l'ISBN à la main.";
+      return;
+    }
+    const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a"] });
+    const tick = async () => {
+      if (!stream || !$("scanDialog").open) return;
+      try {
+        const codes = await detector.detect(video);
+        if (codes.length > 0) {
+          $("scanStatus").textContent = "Code-barres détecté, recherche du livre…";
+          stopCamera();
+          await searchIsbn(codes[0].rawValue);
+          return;
+        }
+      } catch (e) {}
+      setTimeout(tick, 300);
+    };
+    tick();
+  } catch (e) {
+    $("scanStatus").textContent = "Impossible d'accéder à la caméra. Saisissez l'ISBN à la main.";
+  }
+};
+
+async function searchIsbn(isbn) {
+  $("scanStatus").textContent = "Recherche du livre…";
+  const book = await lookupIsbn(isbn);
+  if (book) { $("scanDialog").close(); openForm(book); }
+  else $("scanStatus").textContent = "Livre introuvable pour cet ISBN. Vérifiez le numéro ou remplissez à la main.";
+}
+$("isbnSearchBtn").onclick = () => { const v = $("fIsbn").value.trim(); if (v) searchIsbn(v); };
+
+/* ---------- PWA ---------- */
+(function setupManifest() {
+  try {
+    const icon = "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#4f46e5"/><text x="50%" y="58%" font-size="256" text-anchor="middle" dominant-baseline="middle">📚</text></svg>');
+    const manifest = { name: "Mes Livres Prêtés", short_name: "LivresPrêtés", description: "Suivez à qui vous avez prêté chaque livre.", start_url: ".", display: "standalone", background_color: "#ffffff", theme_color: "#4f46e5", icons: [{ src: icon, sizes: "any", type: "image/svg+xml", purpose: "any" }] };
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = "data:application/manifest+json;charset=utf-8," + encodeURIComponent(JSON.stringify(manifest));
+    document.head.appendChild(link);
+  } catch (e) {}
+})();
+
+let installEvent = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; $("installBtn").style.display = "block"; });
+$("installBtn").onclick = async () => { if (installEvent) { installEvent.prompt(); await installEvent.userChoice; installEvent = null; $("installBtn").style.display = "none"; } };
+
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+render();
+</script>
+</body>
+</html>
