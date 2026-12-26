@@ -50,6 +50,10 @@
   dialog { border: 0; border-radius: 16px; padding: 20px; max-width: 420px; width: calc(100% - 32px); }
   dialog::backdrop { background: rgba(15,23,42,.5); }
   dialog h2 { margin: 0 0 14px; font-size: 17px; }
+  .dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .dialog-header h2 { margin: 0; }
+  .dialog-close { width: 36px; height: 36px; flex: 0 0 36px; border: 0; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: 22px; line-height: 1; }
+  .dialog-close:hover { background: #e2e8f0; color: #0f172a; }
   .field { margin-bottom: 12px; }
   .field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #334155; }
   .row { display: flex; gap: 8px; }
@@ -85,8 +89,11 @@
 </div>
 
 <!-- Dialogue nouveau prêt -->
-<dialog id="formDialog">
-  <h2 id="formTitle">Nouveau prêt</h2>
+<dialog id="formDialog" closedby="any">
+  <div class="dialog-header">
+    <h2 id="formTitle">Nouveau prêt</h2>
+    <button id="formCloseBtn" class="dialog-close" type="button" aria-label="Fermer">×</button>
+  </div>
   <img id="coverPreview" class="img-preview" style="display:none" alt="" />
   <div class="field"><label>Titre du livre *</label><input id="fTitle" type="text" placeholder="Ex. L'Étranger" /></div>
   <div class="field"><label>Auteur</label><input id="fAuthor" type="text" placeholder="Ex. Albert Camus" /></div>
@@ -102,7 +109,10 @@
 
 <!-- Dialogue scan / ISBN -->
 <dialog id="scanDialog" closedby="any">
-  <h2>Scanner ou saisir un ISBN</h2>
+  <div class="dialog-header">
+    <h2>Scanner ou saisir un ISBN</h2>
+    <button id="scanCloseBtn" class="dialog-close" type="button" aria-label="Fermer">×</button>
+  </div>
   <video id="scanVideo" playsinline muted></video>
   <p id="scanStatus" class="status"></p>
   <div class="field" style="margin-top:12px">
@@ -199,6 +209,7 @@ function openForm(prefill) {
   $("formDialog").showModal();
 }
 $("manualBtn").onclick = () => openForm(null);
+$("formCloseBtn").onclick = () => $("formDialog").close();
 $("saveBtn").onclick = () => {
   const title = $("fTitle").value.trim(), borrower = $("fBorrower").value.trim();
   if (!title || !borrower) return;
@@ -270,6 +281,7 @@ function stopCamera() {
 }
 $("scanBtn").onclick = () => { $("scanStatus").textContent = ""; $("fIsbn").value = ""; $("scanDialog").showModal(); };
 $("scanDialog").addEventListener("close", stopCamera);
+$("scanCloseBtn").onclick = () => $("scanDialog").close();
 
 $("cameraBtn").onclick = async () => {
   $("scanStatus").textContent = "";
