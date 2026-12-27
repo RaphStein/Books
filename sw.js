@@ -1,4 +1,4 @@
-const CACHE = "livres-pretes-v11";
+const CACHE = "livres-pretes-v12";
 const ASSETS = ["./", "./index.html", "./sw.js",
   "https://unpkg.com/@ericblade/quagga2@1.14.1/dist/quagga.min.js"];
 self.addEventListener("install", (e) => {
