@@ -253,16 +253,28 @@ function bnfSubfield(record, tag, code) {
   return "";
 }
 
-async function lookupBnF(cql) {
+async function lookupBnFRecords(cql, maximumRecords = 1) {
   const query = encodeURIComponent(cql);
-  const res = await fetch("https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=" + query + "&recordSchema=unimarcxchange&maximumRecords=1");
+  const res = await fetch("https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=" + query + "&recordSchema=unimarcxchange&maximumRecords=" + maximumRecords);
   if (!res.ok) throw new Error("BnF HTTP " + res.status);
   const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
-  const record = xml.getElementsByTagNameNS("info:lc/xmlns/marcxchange-v2", "record")[0];
-  if (!record) return null;
-  const title = bnfSubfield(record, "200", "a");
-  if (!title) return null;
-  return { title, author: bnfSubfield(record, "200", "f") || undefined };
+  return Array.from(xml.getElementsByTagNameNS("info:lc/xmlns/marcxchange-v2", "record"))
+    .map((record) => {
+      const title = bnfSubfield(record, "200", "a");
+      if (!title) return null;
+      return {
+        title,
+        author: bnfSubfield(record, "200", "f") || undefined,
+        publisher: bnfSubfield(record, "214", "c") || undefined,
+        collection: bnfSubfield(record, "225", "a") || undefined,
+      };
+    })
+    .filter(Boolean);
+}
+
+async function lookupBnF(cql) {
+  const records = await lookupBnFRecords(cql);
+  return records[0] || null;
 }
 
 async function lookupGoogleBooks(query) {
@@ -325,7 +337,8 @@ function coverRelevance(query, doc) {
   if (!queryWords.length) return 0;
   const title = normalizeCoverText(doc.title);
   const authors = doc.author_name || (doc.author ? [doc.author] : []);
-  const haystack = normalizeCoverText(title + " " + authors.join(" "));
+  const publisher = [doc.publisher, doc.collection].filter(Boolean).join(" ");
+  const haystack = normalizeCoverText(title + " " + authors.join(" ") + " " + publisher);
   const matched = queryWords.filter((word) => haystack.includes(word));
   const titleMatched = queryWords.some((word) => title.includes(word));
   if (!titleMatched || !matched.length || (queryWords.length > 1 && matched.length < 2)) return 0;
@@ -341,19 +354,18 @@ async function lookupCover(text) {
     if (query && !candidates.includes(query)) candidates.push(query);
   };
   addCandidate(normalized);
-  const lines = raw.split("\n");
-  if (lines[0]) addCandidate(lines[0]);
   const words = normalized.split(" ");
-  [6, 4, 2].forEach((count) => addCandidate(words.slice(0, count).join(" ")));
-  lines.slice(1, 3).forEach(addCandidate);
+  [6, 4].forEach((count) => addCandidate(words.slice(0, count).join(" ")));
+  const query = candidates[0] || "";
+  if (!query) return null;
 
-  for (const query of candidates.slice(0, 5)) {
+  for (const candidate of candidates) {
     try {
-      const res = await fetch("https://openlibrary.org/search.json?q=" + encodeURIComponent(query) + "&limit=5");
+      const res = await fetch("https://openlibrary.org/search.json?q=" + encodeURIComponent(candidate) + "&limit=5");
       const data = await res.json();
       const docs = data.docs || [];
       const best = docs
-        .map((doc) => ({ doc, relevance: coverRelevance(query, doc) }))
+        .map((doc) => ({ doc, relevance: coverRelevance(candidate, doc) }))
         .filter((item) => item.relevance > 0)
         .sort((a, b) => b.relevance - a.relevance)[0];
       if (best) {
@@ -363,15 +375,15 @@ async function lookupCover(text) {
     } catch (e) {}
   }
 
-  const query = candidates[0] || "";
-  if (!query) return null;
-  const bnfQuery = query.split(" ").slice(0, 8).join(" ");
-  const [bnfBook, googleBook] = await Promise.all([
-    lookupBnF('bib.anywhere all "' + bnfQuery + '"').catch(() => null),
-    lookupGoogleBooks(query).catch(() => null),
-  ]);
+  const bnfRecords = await lookupBnFRecords('bib.anywhere any "' + query + '"', 10).catch(() => []);
+  const bestBnF = bnfRecords
+    .map((record) => ({ record, relevance: coverRelevance(query, record) }))
+    .filter((item) => item.relevance > 0)
+    .sort((a, b) => b.relevance - a.relevance)[0];
+  if (bestBnF) return bestBnF.record;
+
+  const googleBook = await lookupGoogleBooks(query).catch(() => null);
   if (googleBook && coverRelevance(query, googleBook) > 0) return googleBook;
-  if (bnfBook && coverRelevance(query, bnfBook) > 0) return bnfBook;
   return null;
 }
 
