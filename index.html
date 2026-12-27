@@ -126,8 +126,6 @@
   <button id="cameraBtn" class="btn primary block">📷 Scanner le code-barres</button>
   <button id="ocrBtn" class="btn secondary block" style="margin-top:8px">📄 Photographier l’ISBN écrit</button>
   <input id="isbnImageInput" type="file" accept="image/*" capture="environment" hidden />
-  <button id="coverBtn" class="btn outline block" style="margin-top:8px">📖 Photographier la couverture</button>
-  <input id="coverImageInput" type="file" accept="image/*" capture="environment" hidden />
 </dialog>
 
 <script>
@@ -253,28 +251,16 @@ function bnfSubfield(record, tag, code) {
   return "";
 }
 
-async function lookupBnFRecords(cql, maximumRecords = 1) {
+async function lookupBnF(cql) {
   const query = encodeURIComponent(cql);
-  const res = await fetch("https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=" + query + "&recordSchema=unimarcxchange&maximumRecords=" + maximumRecords);
+  const res = await fetch("https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=" + query + "&recordSchema=unimarcxchange&maximumRecords=1");
   if (!res.ok) throw new Error("BnF HTTP " + res.status);
   const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
-  return Array.from(xml.getElementsByTagNameNS("info:lc/xmlns/marcxchange-v2", "record"))
-    .map((record) => {
-      const title = bnfSubfield(record, "200", "a");
-      if (!title) return null;
-      return {
-        title,
-        author: bnfSubfield(record, "200", "f") || undefined,
-        publisher: bnfSubfield(record, "214", "c") || undefined,
-        collection: bnfSubfield(record, "225", "a") || undefined,
-      };
-    })
-    .filter(Boolean);
-}
-
-async function lookupBnF(cql) {
-  const records = await lookupBnFRecords(cql);
-  return records[0] || null;
+  const record = xml.getElementsByTagNameNS("info:lc/xmlns/marcxchange-v2", "record")[0];
+  if (!record) return null;
+  const title = bnfSubfield(record, "200", "a");
+  if (!title) return null;
+  return { title, author: bnfSubfield(record, "200", "f") || undefined };
 }
 
 async function lookupGoogleBooks(query) {
@@ -324,69 +310,6 @@ async function lookupIsbn(isbn) {
   return null;
 }
 
-function normalizeCoverText(value) {
-  return String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-}
-
-function coverRelevance(query, doc) {
-  const normalizedQuery = normalizeCoverText(query);
-  const compactQuery = normalizedQuery.replace(/ /g, "");
-  if (!/[a-z]/.test(compactQuery) || /^(.)\1+$/.test(compactQuery)) return 0;
-  const stopWords = new Set(["le", "la", "les", "de", "du", "des", "et", "un", "une", "au", "aux", "en", "sur", "the", "of"]);
-  const queryWords = normalizedQuery.split(" ").filter((word) => word.length >= 2 && !stopWords.has(word));
-  if (!queryWords.length) return 0;
-  const title = normalizeCoverText(doc.title);
-  const authors = doc.author_name || (doc.author ? [doc.author] : []);
-  const publisher = [doc.publisher, doc.collection].filter(Boolean).join(" ");
-  const haystack = normalizeCoverText(title + " " + authors.join(" ") + " " + publisher);
-  const matched = queryWords.filter((word) => haystack.includes(word));
-  const titleMatched = queryWords.some((word) => title.includes(word));
-  if (!titleMatched || !matched.length || (queryWords.length > 1 && matched.length < 2)) return 0;
-  return matched.reduce((sum, word) => sum + word.length, 0);
-}
-
-async function lookupCover(text) {
-  const raw = String(text || "").replace(/\r/g, "");
-  const normalized = raw.replace(/\s+/g, " ").trim();
-  const candidates = [];
-  const addCandidate = (value) => {
-    const query = value.replace(/\s+/g, " ").trim().slice(0, 160).replace(/["\\]/g, " ");
-    if (query && !candidates.includes(query)) candidates.push(query);
-  };
-  addCandidate(normalized);
-  const words = normalized.split(" ");
-  [6, 4].forEach((count) => addCandidate(words.slice(0, count).join(" ")));
-  const query = candidates[0] || "";
-  if (!query) return null;
-
-  for (const candidate of candidates) {
-    try {
-      const res = await fetch("https://openlibrary.org/search.json?q=" + encodeURIComponent(candidate) + "&limit=5");
-      const data = await res.json();
-      const docs = data.docs || [];
-      const best = docs
-        .map((doc) => ({ doc, relevance: coverRelevance(candidate, doc) }))
-        .filter((item) => item.relevance > 0)
-        .sort((a, b) => b.relevance - a.relevance)[0];
-      if (best) {
-        const doc = best.doc;
-        return { title: doc.title, author: (doc.author_name || []).join(", "), cover: doc.cover_i ? "https://covers.openlibrary.org/b/id/" + doc.cover_i + "-M.jpg" : undefined };
-      }
-    } catch (e) {}
-  }
-
-  const bnfRecords = await lookupBnFRecords('bib.anywhere any "' + query + '"', 10).catch(() => []);
-  const bestBnF = bnfRecords
-    .map((record) => ({ record, relevance: coverRelevance(query, record) }))
-    .filter((item) => item.relevance > 0)
-    .sort((a, b) => b.relevance - a.relevance)[0];
-  if (bestBnF) return bestBnF.record;
-
-  const googleBook = await lookupGoogleBooks(query).catch(() => null);
-  if (googleBook && coverRelevance(query, googleBook) > 0) return googleBook;
-  return null;
-}
-
 /* ---------- Scan caméra ---------- */
 let scanRequest = 0;
 let initializingRequest = null;
@@ -425,7 +348,6 @@ $("cameraBtn").onclick = async () => {
   initializingRequest = request;
   $("cameraBtn").disabled = true;
   $("ocrBtn").disabled = true;
-  $("coverBtn").disabled = true;
   try {
     await window.Quagga.init({
       inputStream: {
@@ -470,7 +392,6 @@ $("cameraBtn").onclick = async () => {
       initializingRequest = null;
       $("cameraBtn").disabled = false;
       $("ocrBtn").disabled = false;
-      $("coverBtn").disabled = false;
     }
   }
 };
@@ -528,7 +449,6 @@ async function readIsbnImage(file) {
   stopCamera();
   const request = ++scanRequest;
   $("ocrBtn").disabled = true;
-  $("coverBtn").disabled = true;
   $("cameraBtn").disabled = true;
   $("scanStatus").textContent = "Lecture de l’ISBN imprimé…";
   try {
@@ -547,7 +467,6 @@ async function readIsbnImage(file) {
     }
   } finally {
     $("ocrBtn").disabled = false;
-    $("coverBtn").disabled = false;
     $("cameraBtn").disabled = initializingRequest !== null;
   }
 }
@@ -556,52 +475,6 @@ $("isbnImageInput").onchange = async () => {
   const file = $("isbnImageInput").files[0];
   $("isbnImageInput").value = "";
   if (file) await readIsbnImage(file);
-};
-
-async function readCoverImage(file) {
-  if (typeof window.Tesseract === "undefined") {
-    $("scanStatus").textContent = "La bibliothèque OCR n'a pas pu être chargée (connexion ?). Saisissez l'ISBN à la main.";
-    return;
-  }
-  stopCamera();
-  const request = ++scanRequest;
-  $("coverBtn").disabled = true;
-  $("ocrBtn").disabled = true;
-  $("cameraBtn").disabled = true;
-  $("scanStatus").textContent = "Lecture de la couverture…";
-  try {
-    const text = await recognizeImage(file, request, "Lecture de la couverture…", "fra+eng");
-    if (request !== scanRequest || !$("scanDialog").open) return;
-    const isbn = extractIsbn(text);
-    if (isbn) {
-      $("fIsbn").value = isbn;
-      await searchIsbn(isbn);
-      return;
-    }
-    $("scanStatus").textContent = "Recherche du livre depuis la couverture…";
-    const book = await lookupCover(text);
-    if (request !== scanRequest || !$("scanDialog").open) return;
-    if (book) {
-      $("scanDialog").close();
-      openForm(book);
-    } else {
-      $("scanStatus").textContent = "Couverture non identifiée. Photographiez le titre ou saisissez l’ISBN à la main.";
-    }
-  } catch (e) {
-    if (request === scanRequest) {
-      $("scanStatus").textContent = "Impossible de lire la couverture. Réessayez ou saisissez l’ISBN à la main.";
-    }
-  } finally {
-    $("coverBtn").disabled = false;
-    $("ocrBtn").disabled = false;
-    $("cameraBtn").disabled = initializingRequest !== null;
-  }
-}
-$("coverBtn").onclick = () => { stopCamera(); $("coverImageInput").click(); };
-$("coverImageInput").onchange = async () => {
-  const file = $("coverImageInput").files[0];
-  $("coverImageInput").value = "";
-  if (file) await readCoverImage(file);
 };
 
 async function searchIsbn(isbn) {
