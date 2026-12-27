@@ -1,4 +1,4 @@
-const CACHE = "livres-pretes-v7";
+const CACHE = "livres-pretes-v8";
 const ASSETS = ["./", "./index.html", "./sw.js",
   "https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"];
 self.addEventListener("install", (e) => {
@@ -15,6 +15,6 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const url = e.request.url;
-  if (url.startsWith("https://openlibrary.org") || url.startsWith("https://www.googleapis.com")) return;
+  if (url.startsWith("https://catalogue.bnf.fr") || url.startsWith("https://openlibrary.org") || url.startsWith("https://www.googleapis.com")) return;
   e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request)));
 });

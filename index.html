@@ -234,28 +234,63 @@ function refreshBorrowerSuggestions() {
 }
 refreshBorrowerSuggestions();
 
-/* ---------- ISBN : Google Books puis OpenLibrary ---------- */
+/* ---------- ISBN : BnF, Google Books puis OpenLibrary ---------- */
+function bnfSubfield(record, tag, code) {
+  const fields = record.getElementsByTagNameNS("info:lc/xmlns/marcxchange-v2", "datafield");
+  for (const field of fields) {
+    if (field.getAttribute("tag") !== tag) continue;
+    const subfields = field.getElementsByTagNameNS("info:lc/xmlns/marcxchange-v2", "subfield");
+    for (const subfield of subfields) {
+      if (subfield.getAttribute("code") === code) return subfield.textContent.trim();
+    }
+  }
+  return "";
+}
+
+async function lookupBnF(isbn) {
+  const query = encodeURIComponent('bib.fuzzyIsbn all "' + isbn + '"');
+  const res = await fetch("https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=" + query + "&recordSchema=unimarcxchange&maximumRecords=1");
+  if (!res.ok) throw new Error("BnF HTTP " + res.status);
+  const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
+  const record = xml.getElementsByTagNameNS("info:lc/xmlns/marcxchange-v2", "record")[0];
+  if (!record) return null;
+  const title = bnfSubfield(record, "200", "a");
+  if (!title) return null;
+  return { title, author: bnfSubfield(record, "200", "f") || undefined };
+}
+
+async function lookupGoogleBooks(isbn) {
+  const res = await fetch("https://www.googleapis.com/books/v1/volumes?q=isbn:" + isbn);
+  if (!res.ok) throw new Error("Google Books HTTP " + res.status);
+  const data = await res.json();
+  const item = data.items && data.items[0];
+  if (!item || !item.volumeInfo) return null;
+  const v = item.volumeInfo;
+  const img = v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail);
+  return {
+    title: v.title + (v.subtitle ? " - " + v.subtitle : ""),
+    author: (v.authors || []).join(", "),
+    cover: img ? img.replace(/^http:/, "https:").replace("&edge=curl", "") : undefined,
+  };
+}
+
 async function lookupIsbn(isbn) {
   const clean = isbn.replace(/[^0-9Xx]/g, "");
   if (!clean) return null;
 
-  // 1) Google Books : meilleure couverture des éditions françaises
-  try {
-    const res = await fetch("https://www.googleapis.com/books/v1/volumes?q=isbn:" + clean);
-    const data = await res.json();
-    const item = data.items && data.items[0];
-    if (item && item.volumeInfo) {
-      const v = item.volumeInfo;
-      const img = v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail);
-      return {
-        title: v.title + (v.subtitle ? " - " + v.subtitle : ""),
-        author: (v.authors || []).join(", "),
-        cover: img ? img.replace(/^http:/, "https:").replace("&edge=curl", "") : undefined,
-      };
-    }
-  } catch (e) {}
+  const [bnfBook, googleBook] = await Promise.all([
+    lookupBnF(clean).catch(() => null),
+    lookupGoogleBooks(clean).catch(() => null),
+  ]);
+  if (bnfBook || googleBook) {
+    return {
+      title: (bnfBook && bnfBook.title) || (googleBook && googleBook.title),
+      author: (bnfBook && bnfBook.author) || (googleBook && googleBook.author) || undefined,
+      cover: (googleBook && googleBook.cover) || undefined,
+    };
+  }
 
-  // 2) Repli : OpenLibrary
+  // Repli : OpenLibrary
   try {
     const res = await fetch("https://openlibrary.org/api/books?bibkeys=ISBN:" + clean + "&format=json&jscmd=data");
     const data = await res.json();
