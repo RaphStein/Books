@@ -112,7 +112,7 @@
 <!-- Dialogue scan / ISBN -->
 <dialog id="scanDialog" closedby="any">
   <div class="dialog-header">
-    <h2>Scanner ou saisir un ISBN</h2>
+    <h2>Identifier un livre</h2>
     <button id="scanCloseBtn" class="dialog-close" type="button" aria-label="Fermer">×</button>
   </div>
   <div id="scanViewport"><video id="scanVideo" playsinline muted></video></div>
@@ -126,6 +126,8 @@
   <button id="cameraBtn" class="btn primary block">📷 Scanner le code-barres</button>
   <button id="ocrBtn" class="btn secondary block" style="margin-top:8px">📄 Photographier l’ISBN écrit</button>
   <input id="isbnImageInput" type="file" accept="image/*" capture="environment" hidden />
+  <button id="coverBtn" class="btn outline block" style="margin-top:8px">📖 Photographier la couverture</button>
+  <input id="coverImageInput" type="file" accept="image/*" capture="environment" hidden />
 </dialog>
 
 <script>
@@ -251,8 +253,8 @@ function bnfSubfield(record, tag, code) {
   return "";
 }
 
-async function lookupBnF(isbn) {
-  const query = encodeURIComponent('bib.fuzzyIsbn all "' + isbn + '"');
+async function lookupBnF(cql) {
+  const query = encodeURIComponent(cql);
   const res = await fetch("https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=" + query + "&recordSchema=unimarcxchange&maximumRecords=1");
   if (!res.ok) throw new Error("BnF HTTP " + res.status);
   const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
@@ -263,8 +265,8 @@ async function lookupBnF(isbn) {
   return { title, author: bnfSubfield(record, "200", "f") || undefined };
 }
 
-async function lookupGoogleBooks(isbn) {
-  const res = await fetch("https://www.googleapis.com/books/v1/volumes?q=isbn:" + isbn);
+async function lookupGoogleBooks(query) {
+  const res = await fetch("https://www.googleapis.com/books/v1/volumes?q=" + encodeURIComponent(query));
   if (!res.ok) throw new Error("Google Books HTTP " + res.status);
   const data = await res.json();
   const item = data.items && data.items[0];
@@ -283,8 +285,8 @@ async function lookupIsbn(isbn) {
   if (!clean) return null;
 
   const [bnfBook, googleBook] = await Promise.all([
-    lookupBnF(clean).catch(() => null),
-    lookupGoogleBooks(clean).catch(() => null),
+    lookupBnF('bib.fuzzyIsbn all "' + clean + '"').catch(() => null),
+    lookupGoogleBooks("isbn:" + clean).catch(() => null),
   ]);
   if (bnfBook || googleBook) {
     return {
@@ -303,6 +305,25 @@ async function lookupIsbn(isbn) {
   } catch (e) {}
   try {
     const res = await fetch("https://openlibrary.org/search.json?q=isbn:" + clean + "&limit=1");
+    const data = await res.json();
+    const doc = data.docs && data.docs[0];
+    if (doc) return { title: doc.title, author: (doc.author_name || []).join(", "), cover: doc.cover_i ? "https://covers.openlibrary.org/b/id/" + doc.cover_i + "-M.jpg" : undefined };
+  } catch (e) {}
+  return null;
+}
+
+async function lookupCover(text) {
+  const query = String(text || "").replace(/\s+/g, " ").trim().slice(0, 160).replace(/["\\]/g, " ");
+  if (!query) return null;
+  const bnfQuery = query.split(" ").slice(0, 8).join(" ");
+  const [bnfBook, googleBook] = await Promise.all([
+    lookupBnF('bib.anywhere all "' + bnfQuery + '"').catch(() => null),
+    lookupGoogleBooks(query).catch(() => null),
+  ]);
+  if (googleBook) return googleBook;
+  if (bnfBook) return bnfBook;
+  try {
+    const res = await fetch("https://openlibrary.org/search.json?q=" + encodeURIComponent(query) + "&limit=1");
     const data = await res.json();
     const doc = data.docs && data.docs[0];
     if (doc) return { title: doc.title, author: (doc.author_name || []).join(", "), cover: doc.cover_i ? "https://covers.openlibrary.org/b/id/" + doc.cover_i + "-M.jpg" : undefined };
@@ -347,6 +368,8 @@ $("cameraBtn").onclick = async () => {
   const request = ++scanRequest;
   initializingRequest = request;
   $("cameraBtn").disabled = true;
+  $("ocrBtn").disabled = true;
+  $("coverBtn").disabled = true;
   try {
     await window.Quagga.init({
       inputStream: {
@@ -390,6 +413,8 @@ $("cameraBtn").onclick = async () => {
     if (initializingRequest === request) {
       initializingRequest = null;
       $("cameraBtn").disabled = false;
+      $("ocrBtn").disabled = false;
+      $("coverBtn").disabled = false;
     }
   }
 };
@@ -423,6 +448,22 @@ function extractIsbn(text) {
   return null;
 }
 
+async function recognizeImage(file, request, label, langs) {
+  const imageUrl = URL.createObjectURL(file);
+  try {
+    const { data } = await window.Tesseract.recognize(imageUrl, langs, {
+      logger: (message) => {
+        if (request === scanRequest && message.status === "recognizing text") {
+          $("scanStatus").textContent = label + " " + Math.round(message.progress * 100) + " %";
+        }
+      },
+    });
+    return data.text;
+  } finally {
+    URL.revokeObjectURL(imageUrl);
+  }
+}
+
 async function readIsbnImage(file) {
   if (typeof window.Tesseract === "undefined") {
     $("scanStatus").textContent = "La bibliothèque OCR n'a pas pu être chargée (connexion ?). Saisissez l'ISBN à la main.";
@@ -431,19 +472,13 @@ async function readIsbnImage(file) {
   stopCamera();
   const request = ++scanRequest;
   $("ocrBtn").disabled = true;
+  $("coverBtn").disabled = true;
   $("cameraBtn").disabled = true;
   $("scanStatus").textContent = "Lecture de l’ISBN imprimé…";
-  const imageUrl = URL.createObjectURL(file);
   try {
-    const { data } = await window.Tesseract.recognize(imageUrl, "eng", {
-      logger: (message) => {
-        if (request === scanRequest && message.status === "recognizing text") {
-          $("scanStatus").textContent = "Lecture de l’ISBN… " + Math.round(message.progress * 100) + " %";
-        }
-      },
-    });
+    const text = await recognizeImage(file, request, "Lecture de l’ISBN…", "eng");
     if (request !== scanRequest || !$("scanDialog").open) return;
-    const isbn = extractIsbn(data.text);
+    const isbn = extractIsbn(text);
     if (!isbn) {
       $("scanStatus").textContent = "ISBN non reconnu. Photographiez de nouveau en cadrant le texte ou saisissez-le à la main.";
       return;
@@ -455,8 +490,8 @@ async function readIsbnImage(file) {
       $("scanStatus").textContent = "Impossible de lire l’ISBN sur cette image. Réessayez ou saisissez-le à la main.";
     }
   } finally {
-    URL.revokeObjectURL(imageUrl);
     $("ocrBtn").disabled = false;
+    $("coverBtn").disabled = false;
     $("cameraBtn").disabled = initializingRequest !== null;
   }
 }
@@ -465,6 +500,52 @@ $("isbnImageInput").onchange = async () => {
   const file = $("isbnImageInput").files[0];
   $("isbnImageInput").value = "";
   if (file) await readIsbnImage(file);
+};
+
+async function readCoverImage(file) {
+  if (typeof window.Tesseract === "undefined") {
+    $("scanStatus").textContent = "La bibliothèque OCR n'a pas pu être chargée (connexion ?). Saisissez l'ISBN à la main.";
+    return;
+  }
+  stopCamera();
+  const request = ++scanRequest;
+  $("coverBtn").disabled = true;
+  $("ocrBtn").disabled = true;
+  $("cameraBtn").disabled = true;
+  $("scanStatus").textContent = "Lecture de la couverture…";
+  try {
+    const text = await recognizeImage(file, request, "Lecture de la couverture…", "fra+eng");
+    if (request !== scanRequest || !$("scanDialog").open) return;
+    const isbn = extractIsbn(text);
+    if (isbn) {
+      $("fIsbn").value = isbn;
+      await searchIsbn(isbn);
+      return;
+    }
+    $("scanStatus").textContent = "Recherche du livre depuis la couverture…";
+    const book = await lookupCover(text);
+    if (request !== scanRequest || !$("scanDialog").open) return;
+    if (book) {
+      $("scanDialog").close();
+      openForm(book);
+    } else {
+      $("scanStatus").textContent = "Couverture non identifiée. Photographiez le titre ou saisissez l’ISBN à la main.";
+    }
+  } catch (e) {
+    if (request === scanRequest) {
+      $("scanStatus").textContent = "Impossible de lire la couverture. Réessayez ou saisissez l’ISBN à la main.";
+    }
+  } finally {
+    $("coverBtn").disabled = false;
+    $("ocrBtn").disabled = false;
+    $("cameraBtn").disabled = initializingRequest !== null;
+  }
+}
+$("coverBtn").onclick = () => { stopCamera(); $("coverImageInput").click(); };
+$("coverImageInput").onchange = async () => {
+  const file = $("coverImageInput").files[0];
+  $("coverImageInput").value = "";
+  if (file) await readCoverImage(file);
 };
 
 async function searchIsbn(isbn) {
