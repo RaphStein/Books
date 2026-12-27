@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <meta name="theme-color" content="#4f46e5" />
 <title>Mes Livres Prêtés</title>
-<!-- ZXing : détection de codes-barres compatible Safari iOS, Chrome Android et ordinateur.
+<!-- Quagga2 : détection spécialisée des codes-barres EAN/ISBN.
      Hébergé sur CDN ; nécessite une connexion au premier chargement. -->
-<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://unpkg.com/@ericblade/quagga2@1.14.1/dist/quagga.min.js"></script>
 <style>
   :root { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; }
   * { box-sizing: border-box; }
@@ -60,7 +60,8 @@
   .row > input { flex: 1; }
   .hint { font-size: 12px; color: #b45309; margin: 4px 0 0; }
   .status { font-size: 13px; color: #475569; }
-  video { width: 100%; height: 190px; object-fit: cover; background: #000; border-radius: 12px; }
+  #scanViewport { position: relative; width: 100%; height: 190px; overflow: hidden; background: #000; border-radius: 12px; }
+  #scanViewport video { width: 100%; height: 100%; object-fit: cover; }
   .img-preview { display: block; margin: 0 auto 12px; max-height: 110px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 </style>
 </head>
@@ -113,7 +114,7 @@
     <h2>Scanner ou saisir un ISBN</h2>
     <button id="scanCloseBtn" class="dialog-close" type="button" aria-label="Fermer">×</button>
   </div>
-  <video id="scanVideo" playsinline muted></video>
+  <div id="scanViewport"><video id="scanVideo" playsinline muted></video></div>
   <p id="scanStatus" class="status"></p>
   <div class="field" style="margin-top:12px">
     <div class="row">
@@ -307,12 +308,25 @@ async function lookupIsbn(isbn) {
 }
 
 /* ---------- Scan caméra ---------- */
-let stream = null;
-let activeReader = null;
+let scanRequest = 0;
+let initializingRequest = null;
+let quaggaRunning = false;
+let quaggaDetectedHandler = null;
 function stopCamera() {
-  if (activeReader) { try { activeReader.reset(); } catch (e) {} activeReader = null; }
-  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  scanRequest += 1;
+  if (window.Quagga) {
+    if (quaggaDetectedHandler) window.Quagga.offDetected(quaggaDetectedHandler);
+    if (quaggaRunning) {
+      try {
+        const stopping = window.Quagga.stop();
+        if (stopping && stopping.catch) stopping.catch(() => {});
+      } catch (e) {}
+    }
+  }
+  quaggaRunning = false;
+  quaggaDetectedHandler = null;
   $("cameraBtn").style.display = "block";
+  $("cameraBtn").disabled = initializingRequest !== null;
 }
 $("scanBtn").onclick = () => { $("scanStatus").textContent = ""; $("fIsbn").value = ""; $("scanDialog").showModal(); };
 $("scanDialog").addEventListener("close", stopCamera);
@@ -320,37 +334,60 @@ $("scanCloseBtn").onclick = () => $("scanDialog").close();
 
 $("cameraBtn").onclick = async () => {
   $("scanStatus").textContent = "";
-  if (typeof window.ZXing === "undefined") {
+  if (typeof window.Quagga === "undefined") {
     $("scanStatus").textContent = "La bibliothèque de scan n'a pas pu être chargée (connexion ?). Saisissez l'ISBN à la main.";
     return;
   }
   const video = $("scanVideo");
   video.setAttribute("playsinline", "true");
   video.muted = true;
+  const request = ++scanRequest;
+  initializingRequest = request;
+  $("cameraBtn").disabled = true;
   try {
-    // ZXing ouvre lui-même la caméra ; on ne la réclame pas séparément.
-    activeReader = new window.ZXing.BrowserMultiFormatReader();
-    const onResult = (result) => {
-      if (!result) return;
+    await window.Quagga.init({
+      inputStream: {
+        type: "LiveStream",
+        target: $("scanViewport"),
+        constraints: {
+          facingMode: "environment",
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      },
+      decoder: {
+        readers: ["ean_reader", "ean_8_reader", "upc_reader", "upc_e_reader"],
+      },
+      locate: true,
+      frequency: 10,
+      canvas: { createOverlay: false },
+    });
+    if (request !== scanRequest || !$("scanDialog").open) {
+      try { await window.Quagga.stop(); } catch (e) {}
+      return;
+    }
+    quaggaDetectedHandler = (result) => {
+      if (!quaggaRunning || !result || !result.codeResult || !result.codeResult.code) return;
+      const code = result.codeResult.code;
       stopCamera();
       $("scanStatus").textContent = "Code-barres détecté, recherche du livre…";
-      searchIsbn(result.getText());
+      searchIsbn(code);
     };
-    if (typeof activeReader.decodeFromConstraints === "function") {
-      await activeReader.decodeFromConstraints(
-        { video: { facingMode: "environment" } },
-        video,
-        onResult
-      );
-    } else {
-      await activeReader.decodeFromVideoDevice(null, video, onResult);
-    }
+    window.Quagga.onDetected(quaggaDetectedHandler);
+    quaggaRunning = true;
+    window.Quagga.start();
     $("cameraBtn").style.display = "none";
     $("scanStatus").textContent = "Visez le code-barres au dos du livre…";
   } catch (e) {
+    if (request !== scanRequest) return;
     stopCamera();
     const detail = e && (e.message || e.name) ? (e.message || e.name) : "erreur";
     $("scanStatus").textContent = "Impossible d'accéder à la caméra (" + detail + "). Saisissez l'ISBN à la main.";
+  } finally {
+    if (initializingRequest === request) {
+      initializingRequest = null;
+      $("cameraBtn").disabled = false;
+    }
   }
 };
 

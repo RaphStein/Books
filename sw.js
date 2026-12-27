@@ -1,6 +1,6 @@
-const CACHE = "livres-pretes-v8";
+const CACHE = "livres-pretes-v9";
 const ASSETS = ["./", "./index.html", "./sw.js",
-  "https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"];
+  "https://unpkg.com/@ericblade/quagga2@1.14.1/dist/quagga.min.js"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
   self.skipWaiting();
