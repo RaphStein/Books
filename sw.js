@@ -1,4 +1,4 @@
-const CACHE = "livres-pretes-v9";
+const CACHE = "livres-pretes-v10";
 const ASSETS = ["./", "./index.html", "./sw.js",
   "https://unpkg.com/@ericblade/quagga2@1.14.1/dist/quagga.min.js"];
 self.addEventListener("install", (e) => {
@@ -15,6 +15,6 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const url = e.request.url;
-  if (url.startsWith("https://catalogue.bnf.fr") || url.startsWith("https://openlibrary.org") || url.startsWith("https://www.googleapis.com")) return;
+  if (url.startsWith("https://cdn.jsdelivr.net") || url.startsWith("https://catalogue.bnf.fr") || url.startsWith("https://openlibrary.org") || url.startsWith("https://www.googleapis.com")) return;
   e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request)));
 });
